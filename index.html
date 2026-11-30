@@ -8704,8 +8704,27 @@ let _downloadsByGallery={};
 let _galleryDlFilter="all";
 // === Ki rendelt / ki nem rendelt még a galériák közül ===
 let _galleryOrderFilter="all";// "all" | "none" (még nem rendelt) | "ordered"
-function _galleryOrderCounts(){const m={};(orders||[]).forEach(o=>{if(o&&o.galleryId)m[o.galleryId]=(m[o.galleryId]||0)+1});return m}
+// Rendelések galériánként. Ha egy galériának nincs saját rendelése, de ugyanilyen nevű gyerekhez máshonnan
+// (pl. csoportos galériából, egy dupla/törölt galériából) érkezett rendelés, azt is ide számoljuk, és jelezzük.
+let _orderElsewhere={};
+function _galleryOrderCounts(){
+  const m={};_orderElsewhere={};
+  (orders||[]).forEach(o=>{if(o&&o.galleryId)m[o.galleryId]=(m[o.galleryId]||0)+1});
+  const byName={};(galleries||[]).forEach(g=>{if(g&&!g.isGroup&&g.child){const k=_dupNorm(g.child);(byName[k]=byName[k]||[]).push(g)}});
+  (orders||[]).forEach(o=>{
+    if(!o||o.status==="cancelled")return;const own=galleries.find(g=>g.id===o.galleryId);
+    if(own&&!own.isGroup&&_dupNorm(own.child)===_dupNorm(o.child))return;// a saját galériájából rendelt
+    const cands=byName[_dupNorm(o.child)]||[];
+    cands.forEach(g=>{if(g.id===o.galleryId||m[g.id])return;(_orderElsewhere[g.id]=_orderElsewhere[g.id]||[]).push({o,from:own})});
+  });
+  Object.keys(_orderElsewhere).forEach(id=>{if(!m[id])m[id]=_orderElsewhere[id].length});
+  return m;
+}
 function _galleryOrderBadge(g,cnt,since){
+  if(cnt>0&&_orderElsewhere[g.id]&&!(orders||[]).some(o=>o.galleryId===g.id)){
+    const f=_orderElsewhere[g.id][0];const src=f.from?(f.from.isGroup?"a csoportos galériából ("+(f.from.code||"")+")":"egy másik galériából ("+(f.from.code||"")+")"):"egy már törölt galériából";
+    return '<div class="gallery-dl-badge has-dl gallery-order-badge" title="A rendelés '+_pcEsc(src)+' érkezett, de ehhez a gyerekhez tartozik">🛒 Rendelt · '+_pcEsc(src)+'</div>';
+  }
   if(cnt>0)return '<div class="gallery-dl-badge has-dl gallery-order-badge">🛒 Rendelt'+(cnt>1?' ('+cnt+' rendelés)':'')+'</div>';
   if(g.isGroup)return '<div class="gallery-dl-badge gallery-order-badge" style="background:var(--cream);color:var(--muted)">🛒 Még nincs rendelés</div>';
   let ls=_galleryLastSeen(g);let fc=_galleryFavCount(g);
