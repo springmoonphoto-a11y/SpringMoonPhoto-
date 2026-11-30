@@ -3383,6 +3383,17 @@ function _watchOrders(){
     },err=>{_ordersUnsub=null;_ordersWatchUid=null});
   }catch(e){_ordersUnsub=null;_ordersWatchUid=null}
 }
+// Ha az app sokáig a háttérben volt (alvó telefon/gép), visszatéréskor újraindítjuk a figyelést és frissítünk
+let _lastVisRefresh=0;
+document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState!=="visible"||!currentUser)return;
+  const pa=document.getElementById("page-admin");if(!pa||pa.classList.contains("hidden"))return;
+  if(Date.now()-_lastVisRefresh<60000)return;_lastVisRefresh=Date.now();
+  try{if(!_ordersUnsub){_watchOrders()}
+    db.collection("orders").where("photographerId","==",currentUser.uid).get().then(snap=>{orders=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));_onOrdersLiveUpdate()}).catch(()=>{});
+    if(typeof loadGalleryVisits==="function")loadGalleryVisits();
+  }catch(e){}
+});
 function _onOrdersLiveUpdate(){
   const pa=document.getElementById("page-admin");
   if(!pa||pa.classList.contains("hidden"))return;// a következő megnyitáskor úgyis friss adatból rajzol
