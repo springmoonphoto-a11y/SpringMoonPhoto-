@@ -381,6 +381,8 @@ body.dark-mode .reminder-card-title,body.dark-mode .reminder-card-text{color:#f5
 .bk-paym{width:auto!important;padding:6px 8px!important;font-size:.8rem;border-radius:8px}
 .bkpay-meth{font-size:.74rem;padding:2px 8px;border-radius:10px;background:rgba(201,168,76,.14);border:1px solid rgba(201,168,76,.45);white-space:nowrap}
 .bkpay-rest{font-size:.74rem;color:var(--muted)}
+.order-items-all{display:flex;align-items:center;gap:6px;font-size:.82rem;font-weight:600;color:var(--muted);padding:2px 0 6px;border-bottom:1px dashed rgba(201,168,76,.35);margin-bottom:4px}
+.order-item-group .item-done-check{display:inline-flex;padding:0 6px 0 0;vertical-align:middle}.order-item-group .item-done-check input{width:18px;height:18px}
 .order-item-group{font-size:.8rem;font-weight:700;color:var(--gold);margin:10px 0 4px;padding-bottom:3px;border-bottom:1px solid rgba(201,168,76,.35)}
 .order-item-group span{font-weight:400;color:var(--muted)}
 .digital-dup-note{background:#e9f6ee;border:1.5px solid #7cc49a;color:#23704a;border-radius:8px;padding:8px 10px;font-size:.84rem;margin-bottom:8px;font-weight:600}
@@ -5153,13 +5155,26 @@ function _orderItemsHtml(o){
   const _ord=(o.items||[]).map((i,idx)=>({i,idx,g:_grpOf(i)})).sort((a,b)=>a.g.localeCompare(b.g,"hu")||String(a.i.photoName||"").localeCompare(String(b.i.photoName||""),"hu",{numeric:true})||a.idx-b.idx);
   const _grpCnt={};_ord.forEach(x=>{if(_sz&&_itemSizeKey(x.i)!==_sz)return;_grpCnt[x.g]=(_grpCnt[x.g]||0)+(Number(x.i.qty)||1)});
   const _multi=Object.keys(_grpCnt).length>1;let _lastG=null;
-  const rows=_ord.map(({i,idx,g})=>{
+  // „Összes” pipa: a látható tételek (és csoportonként a csoport tételei)
+  const _vis=_ord.filter(x=>!(_sz&&_itemSizeKey(x.i)!==_sz));
+  const _allIdx=_vis.map(x=>x.idx);const _allDone=_allIdx.length>0&&_allIdx.every(k=>_itemDone(o,k));
+  const _grpIdx={};_vis.forEach(x=>{(_grpIdx[x.g]=_grpIdx[x.g]||[]).push(x.idx)});
+  const _allBox=_allIdx.length>1?'<div class="order-items-all"><label class="item-done-check" onclick="event.stopPropagation()"><input type="checkbox"'+(_allDone?" checked":"")+' onchange="setItemsDone(\''+o.id+'\',\''+_allIdx.join(",")+'\',this.checked)"></label><span>Összes kipipálása ('+_allIdx.length+')</span></div>':'';
+  const rows=_allBox+_ord.map(({i,idx,g})=>{
     if(_sz&&_itemSizeKey(i)!==_sz){hidden++;return ""}
-    let head="";if(_multi&&g!==_lastG){_lastG=g;head='<div class="order-item-group">'+_pcEsc(g.split("|")[1])+' <span>('+_grpCnt[g]+' db)</span></div>'}
+    let head="";if(_multi&&g!==_lastG){_lastG=g;const gi=_grpIdx[g]||[];const gd=gi.length&&gi.every(k=>_itemDone(o,k));head='<div class="order-item-group"><label class="item-done-check" onclick="event.stopPropagation()" title="Ennek a csoportnak minden tétele"><input type="checkbox"'+(gd?" checked":"")+' onchange="setItemsDone(\''+o.id+'\',\''+gi.join(",")+'\',this.checked)"></label>'+_pcEsc(g.split("|")[1])+' <span>('+_grpCnt[g]+' db)</span></div>'}
     const done=_itemDone(o,idx);
     return head+'<div class="order-item-row'+(done?" item-done":"")+'"><label class="item-done-check" title="Kész – saját jelölés, a szülő nem látja" onclick="event.stopPropagation()"><input type="checkbox"'+(done?" checked":"")+' onchange="toggleItemDone(\''+o.id+'\','+idx+',this.checked)"></label><img src="'+lowQ(i.photoUrl)+'" alt="" loading="lazy" onclick="openAdminImgOrder(\''+i.photoUrl+'\',\''+(i.photoName||"").replace(/'/g,"")+'\',\''+_imgList+'\')"><span>'+i.photoName+' – '+_itemTypeLabel(i)+' × '+i.qty+'</span><span class="item-price">'+_pcItemPrice(i)+'</span></div>';
   }).join("");
   return rows+(hidden?'<div class="order-items-hidden">+ '+hidden+' további tétel (más méret vagy termék) elrejtve – a „📐 '+_pcEsc(_sz)+'” szűrő miatt</div>':'');
+}
+// Több tétel pipájának egyszerre állítása (Összes / csoport)
+async function setItemsDone(orderId,idxList,checked){
+  const o=orders.find(x=>x.id===orderId);if(!o)return;
+  const ids=String(idxList).split(",").filter(x=>x!=="");if(!ids.length)return;
+  const up={};ids.forEach(k=>{up["itemDone."+k]=checked});
+  try{await db.collection("orders").doc(orderId).update(up);o.itemDone=Object.assign({},o.itemDone||{});ids.forEach(k=>{o.itemDone[k]=checked});renderAdminOrders();renderCompletedOrders()}
+  catch(e){alert("Hiba történt a mentés során!");renderAdminOrders();renderCompletedOrders()}
 }
 async function toggleItemDone(orderId,idx,checked){
   const o=orders.find(x=>x.id===orderId);if(!o)return;
