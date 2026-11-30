@@ -381,6 +381,8 @@ body.dark-mode .reminder-card-title,body.dark-mode .reminder-card-text{color:#f5
 .bk-paym{width:auto!important;padding:6px 8px!important;font-size:.8rem;border-radius:8px}
 .bkpay-meth{font-size:.74rem;padding:2px 8px;border-radius:10px;background:rgba(201,168,76,.14);border:1px solid rgba(201,168,76,.45);white-space:nowrap}
 .bkpay-rest{font-size:.74rem;color:var(--muted)}
+.dl-mark{font-style:normal;font-size:.72rem;font-weight:700;border-radius:8px;padding:1px 6px;white-space:nowrap}
+.dl-mark.ok{background:#e3f4ea;color:#23704a}.dl-mark.miss{background:#fdecea;color:#c0392b}
 .order-items-all{display:flex;align-items:center;gap:6px;font-size:.82rem;font-weight:600;color:var(--muted);padding:2px 0 6px;border-bottom:1px dashed rgba(201,168,76,.35);margin-bottom:4px}
 .order-item-group .item-done-check{display:inline-flex;padding:0 6px 0 0;vertical-align:middle}.order-item-group .item-done-check input{width:18px;height:18px}
 .order-item-group{font-size:.8rem;font-weight:700;color:var(--gold);margin:10px 0 4px;padding-bottom:3px;border-bottom:1px solid rgba(201,168,76,.35)}
@@ -5145,7 +5147,35 @@ function _orderItemsDoneBadge(o){
   return '<div class="order-card-meta item-done-badge" style="font-weight:700;color:#d9822b">☐ Kipipált képek: '+done+'/'+n+' – még '+(n-done)+' hiányzik</div>';
 }
 function _sizeRank(x){const m=String(x||"").match(/(\d+)\s*[x×]\s*(\d+)/);return m?Number(m[1])*Number(m[2]):(/a4/i.test(x)?600:/a3/i.test(x)?1200:99999)}
+// === Fent van-e már a megrendelt digitális kép a Letöltések mappában? ===
+// Egyezés: azonos képnév (átmásolt kép), vagy az eredeti fájlnév (pl. IMG_1234.jpg ↔ IMG_1234-Edit.jpg)
+function _fileStem(n){let t=String(n||"").toLowerCase().replace(/\.[a-z0-9]{2,5}$/,"");for(let k=0;k<3;k++)t=t.replace(/[\s_-]*(edit|edited|enhanced|nr|retus|retusalt|final|kesz|copy|masolat|\(\d+\)|-\d{1,2})$/,"");return t.replace(/[^a-z0-9]/g,"")}
+function _dlChecker(g){
+  const dl=(g&&g.downloadPhotos)||[];
+  const names=new Set(dl.map(p=>p.name));const stems=dl.map(p=>_fileStem(p.origName)).filter(x=>x.length>=4);
+  const raw={};((g&&g.photos)||[]).forEach(p=>{raw[p.name]=p});
+  return function(photoName){
+    if(names.has(photoName))return true;
+    const r=raw[photoName];const st=r?_fileStem(r.origName):"";
+    if(st.length>=4&&stems.some(x=>x===st||x.includes(st)))return true;
+    if(!dl.length)return false;
+    return st?false:null;// ismeretlen: a régi képeknél nincs eredeti fájlnév
+  };
+}
+function _orderDlStatus(o){
+  const g=galleries.find(x=>x.id===o.galleryId);if(!g)return null;
+  const dig=(o.items||[]).filter(i=>i.type==="digital");if(!dig.length)return null;
+  const chk=_dlChecker(g);const res=dig.map(i=>({i,ok:chk(i.photoName)}));
+  return {chk,total:dig.length,ok:res.filter(x=>x.ok===true).length,missing:res.filter(x=>x.ok===false).map(x=>x.i.photoName),unknown:res.filter(x=>x.ok===null).length};
+}
+function _orderDlSummaryHtml(o){
+  const st=_orderDlStatus(o);if(!st)return "";
+  if(st.ok===st.total)return '<div class="order-card-meta" style="color:#2e8b57;font-weight:600">📥 Letöltésekben: mind fent ('+st.total+'/'+st.total+')</div>';
+  if(st.missing.length)return '<div class="order-card-meta" style="color:#c0392b;font-weight:600">📥 Letöltésekben: '+st.ok+'/'+st.total+' · még nincs feltöltve: '+st.missing.slice(0,8).map(_pcEsc).join(", ")+(st.missing.length>8?" …":"")+'</div>';
+  return '<div class="order-card-meta" style="color:var(--muted)">📥 Letöltésekben: '+st.ok+'/'+st.total+(st.unknown?' ('+st.unknown+' képet nem tudok ellenőrizni – régi feltöltés)':'')+'</div>';
+}
 function _orderItemsHtml(o){
+  const _dlc=(()=>{const g=galleries.find(x=>x.id===o.galleryId);return g&&(o.items||[]).some(i=>i.type==="digital")?_dlChecker(g):null})();
   const _imgList=encodeURIComponent(JSON.stringify((o.items||[]).map(i=>({url:i.photoUrl,name:i.photoName}))));
   // Ha képméretre szűrsz, csak az adott méretű tételek látszanak (a többi el van rejtve, a sorszámok/pipák nem változnak)
   const _sz=(typeof _orderFilter!=="undefined"&&_orderFilter.size)||null;
@@ -5164,7 +5194,7 @@ function _orderItemsHtml(o){
     if(_sz&&_itemSizeKey(i)!==_sz){hidden++;return ""}
     let head="";if(_multi&&g!==_lastG){_lastG=g;const gi=_grpIdx[g]||[];const gd=gi.length&&gi.every(k=>_itemDone(o,k));head='<div class="order-item-group"><label class="item-done-check" onclick="event.stopPropagation()" title="Ennek a csoportnak minden tétele"><input type="checkbox"'+(gd?" checked":"")+' onchange="setItemsDone(\''+o.id+'\',\''+gi.join(",")+'\',this.checked)"></label>'+_pcEsc(g.split("|")[1])+' <span>('+_grpCnt[g]+' db)</span></div>'}
     const done=_itemDone(o,idx);
-    return head+'<div class="order-item-row'+(done?" item-done":"")+'"><label class="item-done-check" title="Kész – saját jelölés, a szülő nem látja" onclick="event.stopPropagation()"><input type="checkbox"'+(done?" checked":"")+' onchange="toggleItemDone(\''+o.id+'\','+idx+',this.checked)"></label><img src="'+lowQ(i.photoUrl)+'" alt="" loading="lazy" onclick="openAdminImgOrder(\''+i.photoUrl+'\',\''+(i.photoName||"").replace(/'/g,"")+'\',\''+_imgList+'\')"><span>'+i.photoName+' – '+_itemTypeLabel(i)+' × '+i.qty+'</span><span class="item-price">'+_pcItemPrice(i)+'</span></div>';
+    return head+'<div class="order-item-row'+(done?" item-done":"")+'"><label class="item-done-check" title="Kész – saját jelölés, a szülő nem látja" onclick="event.stopPropagation()"><input type="checkbox"'+(done?" checked":"")+' onchange="toggleItemDone(\''+o.id+'\','+idx+',this.checked)"></label><img src="'+lowQ(i.photoUrl)+'" alt="" loading="lazy" onclick="openAdminImgOrder(\''+i.photoUrl+'\',\''+(i.photoName||"").replace(/'/g,"")+'\',\''+_imgList+'\')"><span>'+i.photoName+' – '+_itemTypeLabel(i)+' × '+i.qty+(i.type==="digital"&&_dlc?(()=>{const r=_dlc(i.photoName);return r===true?' <em class="dl-mark ok" title="Fent van a Letöltések mappában">📥 fent</em>':r===false?' <em class="dl-mark miss" title="Még nincs feltöltve a Letöltések mappába">⚠️ nincs a Letöltésekben</em>':''})():'')+'</span><span class="item-price">'+_pcItemPrice(i)+'</span></div>';
   }).join("");
   return rows+(hidden?'<div class="order-items-hidden">+ '+hidden+' további tétel (más méret vagy termék) elrejtve – a „📐 '+_pcEsc(_sz)+'” szűrő miatt</div>':'');
 }
@@ -8459,6 +8489,7 @@ function _orderTypeBadges(o){
   if(c.gift>0)parts.push("🎁 "+c.gift+" ajándék");
   if(!parts.length)return "";
   let h='<div class="order-card-meta" style="font-weight:600">'+parts.join(" · ")+'</div>';
+  h+=_orderDlSummaryHtml(o);
   if(o.packageFree&&o.packageFree.count>0)h+='<div class="order-card-meta" style="color:#2e8b57;font-weight:600">🎁 Csomagban: '+o.packageFree.count+' digitális kép ingyen'+(o.packageFree.included?' ('+o.packageFree.included+' db-os csomag)':'')+' · −'+fmt(o.packageFree.amount||0)+'</div>';
   if(c.print>0){
     const z=_orderSizes(o);const ks=Object.keys(z).sort((a,b)=>{const n=x=>{const m=String(x).match(/(\d+)\s*[x×]\s*(\d+)/);return m?Number(m[1])*Number(m[2]):(/a4/i.test(x)?600:/a3/i.test(x)?1200:9999)};return n(a)-n(b)||a.localeCompare(b,"hu")});
