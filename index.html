@@ -404,6 +404,7 @@ body.dark-mode .reminder-card-title,body.dark-mode .reminder-card-text{color:#f5
 .photo-session-head:first-child{margin-top:0}
 .psh-n{font-family:inherit;font-size:.78rem;color:var(--muted)}
 .psh-new{font-family:'DM Sans',sans-serif;font-size:.68rem;font-weight:700;letter-spacing:.5px;background:#c62828;color:#fff;border-radius:10px;padding:2px 8px}
+.inapp-warn{background:#fff3cd;border-bottom:2px solid #e0a43a;color:#5c4400;padding:12px 14px;font-size:.9rem;line-height:1.5;text-align:center;position:relative;z-index:50}
 .save-all-panel{margin:12px auto 0;max-width:480px;background:#eef8f0;border:2px solid #5fb67f;border-radius:12px;padding:12px 14px;color:#1f5a35;font-size:.9rem;line-height:1.5}
 .pkg-banner{background:linear-gradient(135deg,#eef8f0,#d9f2e1);border:2px solid #5fb67f;border-radius:12px;padding:12px 16px;margin:0 0 14px;color:#1f5a35;font-size:.88rem;line-height:1.55}
 .pkg-banner strong{display:block;margin-bottom:3px;font-family:'Playfair Display',serif;font-size:1rem}
@@ -3194,7 +3195,12 @@ async function handleLogin(){
   if(!found){err.textContent="Érvénytelen belépési kód. Kérjük, ellenőrizze (szóköz és elírás nélkül), vagy kérdezze meg a fotóst.";show("login-error");return}
   if(found.expiresAt&&found.expiresAt<Date.now()){const expDate=new Date(found.expiresAt).toLocaleDateString("hu-HU");err.textContent="Sajnáljuk, ez a galéria lejárt "+expDate+"-án/én. Kérjük vegye fel a kapcsolatot a fotóssal.";show("login-error");return}
   if(!found.isGroup){
-    const _nm=x=>String(x||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/\s+/g," ").trim().toLowerCase();
+    const _nm=x=>String(x||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+    // Engedékeny névegyezés: kötőjel, pont, sorrend nem számít; a név egy része is elég (pl. „Holczer Alexandra” = „Buktáné Holczer Alexandra”)
+    const _nameOk=(want,typed)=>{const a=_nm(want),b=_nm(typed);if(!a||!b)return false;if(a===b)return true;
+      const ta=a.split(" "),tb=b.split(" ").filter(t=>t.length>1);if(!tb.length)return false;
+      const sa=new Set(ta.concat(ta.map(t=>t.replace(/ne$/,""))));const hit=tb.filter(t=>sa.has(t)||sa.has(t.replace(/ne$/,""))).length;
+      return hit===tb.length&&(tb.length>=2||ta.length===1)};
     const emailEl=document.getElementById("inp-email");
     const email=(emailEl?emailEl.value:"").trim().toLowerCase();const child=_nm(document.getElementById("inp-child").value);
     const noEmailGallery=!found.parentEmail||found.parentEmail==="";
@@ -3202,13 +3208,15 @@ async function handleLogin(){
       // Csak név + kód (pl. iskolai fotózás, ahol nincs email). Ha a szülő mégis beírta az email címét, az nem akadály:
       // beengedjük, és az email címet eltesszük a galériához (a fotós értesítőihez), de a belépéshez továbbra sem kell.
       if(!child){err.textContent="Kérjük adja meg a nevet.";show("login-error");return}
-      if(_nm(found.child)!==child){err.textContent="A név nem egyezik a kódhoz tartozó névvel. Kérjük, a gyermek nevét írja be úgy, ahogy a fotóstól kapott lapon szerepel.";show("login-error");return}
+      if(!_nameOk(found.child,child)){err.textContent="A név nem egyezik a kódhoz tartozó névvel. Kérjük, a gyermek nevét írja be úgy, ahogy a fotóstól kapott lapon szerepel.";show("login-error");return}
       if(email&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)&&found.contactEmail!==email){
         try{db.collection("galleries").doc(found.id).update({contactEmail:email}).catch(()=>{});found.contactEmail=email}catch(e){}
       }
     }else{
-      if(!email||!child){err.textContent="Kérjük töltse ki az email címet és a megrendelő nevét.";show("login-error");return}
-      if(found.parentEmail.toLowerCase()!==email||_nm(found.child)!==child){err.textContent="Az email cím vagy a megrendelő neve nem egyezik.";show("login-error");return}
+      // A kód + név elég; az email csak egyezés esetén pótolja a hiányzó nevet
+      const emailOk=email&&found.parentEmail.toLowerCase()===email;
+      if(!child&&!emailOk){err.textContent="Kérjük, adja meg a megrendelő nevét (ahogy a belépőkártyán szerepel).";show("login-error");return}
+      if(child&&!_nameOk(found.child,child)&&!emailOk){err.textContent="A név nem egyezik a kódhoz tartozó névvel. Kérjük, úgy írja be, ahogy a belépőkártyán szerepel.";show("login-error");return}
     }
   }
   const btn=document.querySelector('button.btn[onclick="handleLogin()"]');
@@ -4229,6 +4237,7 @@ async function downloadSinglePhoto(photoUrl,photoName){
   _doDownloadSingle(photoUrl,photoName);
 }
 async function _doDownloadSingle(photoUrl,photoName){
+  if(_isInAppBrowser()){_showInAppBanner();alert("A Messenger/Facebook beépített böngészőjéből nem lehet letölteni. Nyomd meg fent a „🌐 Megnyitás böngészőben” gombot.");return}
   try{
     const dlUrl=_toDownloadUrl(photoUrl);
     const a=document.createElement("a");
@@ -4290,6 +4299,21 @@ async function _fetchPhotoBlobs(photos,onStep){
   }
   return out;
 }
+// Messenger / Facebook / Instagram beépített böngészője nem tud letölteni („Letöltés sikertelen”) – ilyenkor rendes böngészőbe küldjük
+function _isInAppBrowser(){const u=navigator.userAgent||"";return /FBAN|FBAV|FB_IAB|FBIOS|Messenger|Instagram|Line\/|MicroMessenger|; wv\)/i.test(u)}
+function _openInRealBrowser(){
+  const url=location.href;const u=navigator.userAgent||"";
+  if(/Android/i.test(u)){location.href="intent://"+url.replace(/^https?:\/\//,"")+"#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url="+encodeURIComponent(url)+";end";return}
+  try{navigator.clipboard&&navigator.clipboard.writeText(url)}catch(e){}
+  alert("Koppints jobb felül a ••• (vagy ⋮) gombra, és válaszd: „Megnyitás Safariban” / „Megnyitás böngészőben”.\n\nA link a vágólapra is kimásolva – Safariba beillesztheted.");
+}
+function _inAppWarnHtml(){return '<div class="inapp-warn"><b>⚠️ A Messenger/Facebook beépített böngészőjéből nem lehet letölteni.</b><br>Nyisd meg a galériát rendes böngészőben (Chrome / Safari), ott minden működik.<br><button class="btn btn-gold btn-sm" style="width:auto;margin-top:8px" onclick="_openInRealBrowser()">🌐 Megnyitás böngészőben</button></div>'}
+function _showInAppBanner(){
+  if(!_isInAppBrowser()||document.getElementById("inapp-banner"))return;
+  const b=document.createElement("div");b.id="inapp-banner";b.innerHTML=_inAppWarnHtml();
+  document.body.insertBefore(b,document.body.firstChild);
+}
+window.addEventListener("load",()=>{try{_showInAppBanner()}catch(e){}});
 function _isPhone(){try{return matchMedia("(pointer:coarse)").matches&&/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)}catch(e){return false}}
 function _showSaveAllPanel(files,btn,total){
   let p=document.getElementById("save-all-panel");
@@ -4302,6 +4326,7 @@ function _showSaveAllPanel(files,btn,total){
   if(btn){btn.disabled=false;btn.textContent="📥 Összes letöltése ("+total+")"}
 }
 async function _doDownloadAll(){
+  if(_isInAppBrowser()){_showInAppBanner();alert("A Messenger/Facebook beépített böngészőjéből nem lehet képeket letölteni.\n\nNyomd meg fent a „🌐 Megnyitás böngészőben” gombot, és ott töltsd le a képeket.");try{window.scrollTo(0,0)}catch(e){}return}
   const photos=currentGallery.downloadPhotos||[];
   const total=photos.length;
   if(total===0)return;
