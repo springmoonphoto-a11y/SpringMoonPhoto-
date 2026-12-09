@@ -10439,7 +10439,7 @@ function _classProjectId(className){
 }
 // Csoport (osztály) átnevezése: minden galéria bulkClass-a és a galéria teljes neve is frissül
 async function renameGalleryClass(safeKey){
-  const keys=Array.from(new Set(galleries.map(g=>g.bulkClass).filter(Boolean)));
+  const keys=Array.from(new Set([].concat(...galleries.map(g=>_galClasses(g)))));
   const old=safeKey;
   const list=galleries.filter(g=>_inClass(g,old)&&(!currentUser||g.photographerId===currentUser.uid||!g.photographerId));
   if(!list.length){alert("Nem találom a csoport galériáit.");return}
@@ -10447,9 +10447,9 @@ async function renameGalleryClass(safeKey){
   if(nv===null)return;nv=nv.replace(/\s+/g," ").trim();
   if(!nv){alert("A név nem lehet üres.");return}
   if(nv===old)return;
-  if(keys.includes(nv)&&!confirm("Már van „"+nv+"” nevű csoport. Összevonjam vele?"))return;
+  if(keys.includes(nv)&&!confirm("Már van „"+nv+"” nevű csoport. Összevonjam vele? (A mindkettőben szereplő galériák csak egyszer lesznek benne.)"))return;
   try{
-    const ups=list.map(g=>{if(g.bulkClass!==old){const at=Object.assign({},g.extraClassAddedAt||{});if(at[old]){at[nv]=at[old];delete at[old]}return [g,{extraClasses:(g.extraClasses||[]).map(c=>c===old?nv:c),extraClassAddedAt:at}]}const u={bulkClass:nv};const tail=" – "+old;if(g.name&&g.name.includes(tail))u.name=g.name.replace(tail," – "+nv).replace(/ (\d{4}) \1$/," $1");return [g,u]});
+    const ups=list.map(g=>{if(g.bulkClass!==old){const at=Object.assign({},g.extraClassAddedAt||{});if(at[old]){if(!at[nv])at[nv]=at[old];delete at[old]}let ex=(g.extraClasses||[]).map(c=>c===old?nv:c).filter((c,i,a)=>c&&a.indexOf(c)===i);if(g.bulkClass===nv){ex=ex.filter(c=>c!==nv);delete at[nv]}return [g,{extraClasses:ex,extraClassAddedAt:at}]}const u={bulkClass:nv};if((g.extraClasses||[]).includes(nv)){u.extraClasses=g.extraClasses.filter(c=>c!==nv);const at=Object.assign({},g.extraClassAddedAt||{});delete at[nv];u.extraClassAddedAt=at}const tail=" – "+old;if(g.name&&g.name.includes(tail))u.name=g.name.replace(tail," – "+nv).replace(/ (\d{4}) \1$/," $1");return [g,u]});
     for(let i=0;i<ups.length;i+=400){const batch=db.batch();ups.slice(i,i+400).forEach(([g,u])=>batch.update(db.collection("galleries").doc(g.id),u));await batch.commit()}
     ups.forEach(([g,u])=>Object.assign(g,u));
     try{const set=_loadOpenClasses();if(set.has(old)){set.delete(old);set.add(nv);_saveOpenClasses()}}catch(e){}
