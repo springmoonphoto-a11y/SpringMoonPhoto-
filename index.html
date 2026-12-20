@@ -3002,12 +3002,12 @@ firebase.auth().onAuthStateChanged(async function(user){
   if(!_authReadyResolved){_authReadyResolved=true;_resolveAuthReady()}
 });
 
-async function compressImage(file,maxSizeMB){
+async function compressImage(file,maxSizeMB,maxDimArg){
   const maxBytes=maxSizeMB*1024*1024;if(file.size<=maxBytes)return file;
   const img=await new Promise((resolve,reject)=>{const im=new Image();im.onload=()=>resolve(im);im.onerror=reject;im.src=URL.createObjectURL(file)});
-  let w=img.width,h=img.height;const maxDim=3000;
+  let w=img.width,h=img.height;const maxDim=maxDimArg||3000;
   if(w>maxDim||h>maxDim){if(w>h){h=Math.round(h*maxDim/w);w=maxDim}else{w=Math.round(w*maxDim/h);h=maxDim}}
-  for(let quality=0.92;quality>=0.5;quality-=0.1){const canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;const ctx=canvas.getContext("2d");ctx.drawImage(img,0,0,w,h);const blob=await new Promise(r=>canvas.toBlob(r,"image/jpeg",quality));if(blob.size<=maxBytes){URL.revokeObjectURL(img.src);return new File([blob],file.name.replace(/\.(png|webp|heic)$/i,".jpg"),{type:"image/jpeg"})}}
+  for(let quality=(maxDimArg?0.95:0.92);quality>=0.5;quality-=(maxDimArg?0.05:0.1)){const canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;const ctx=canvas.getContext("2d");ctx.drawImage(img,0,0,w,h);const blob=await new Promise(r=>canvas.toBlob(r,"image/jpeg",quality));if(blob.size<=maxBytes){URL.revokeObjectURL(img.src);return new File([blob],file.name.replace(/\.(png|webp|heic)$/i,".jpg"),{type:"image/jpeg"})}}
   for(let scale=0.8;scale>=0.3;scale-=0.1){const canvas=document.createElement("canvas");canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);const ctx=canvas.getContext("2d");ctx.drawImage(img,0,0,canvas.width,canvas.height);const blob=await new Promise(r=>canvas.toBlob(r,"image/jpeg",0.85));if(blob.size<=maxBytes){URL.revokeObjectURL(img.src);return new File([blob],file.name.replace(/\.(png|webp|heic)$/i,".jpg"),{type:"image/jpeg"})}}
   URL.revokeObjectURL(img.src);throw new Error("A kép túl nagy a tömörítés után is.");
 }
@@ -3032,11 +3032,18 @@ async function compressForProof(file){
 }
 async function uploadPhoto(file,i,total,progressId,statusId,proof){
   document.getElementById(statusId).textContent=(proof?"Kicsinyítés válogatáshoz: ":"Tömörítés: ")+(i+1)+"/"+total+" kép...";
-  const optimizedFile=proof?await compressForProof(file):await compressImage(file,9.5);
+  // KÉSZ (letölthető) képek: TELJES felbontásban mennek fel (vászonképhez, nagyításhoz is jó legyen).
+  // Ha a fájl túl nagy a Cloudinary-nak, csak a JPG-minőséget csökkentjük, a pixelméretet nem.
+  let optimizedFile=proof?await compressForProof(file):(file.size<=19.5*1024*1024?file:await compressImage(file,19.5,100000));
   document.getElementById(statusId).textContent="Feltöltés: "+(i+1)+"/"+total+" kép...";
-  const fd=new FormData();fd.append("file",optimizedFile);fd.append("upload_preset",UPLOAD_PRESET);
-  const res=await fetch("https://api.cloudinary.com/v1_1/"+CLOUD_NAME+"/image/upload",{method:"POST",body:fd});
-  const data=await res.json();
+  const _send=async f=>{const fd=new FormData();fd.append("file",f);fd.append("upload_preset",UPLOAD_PRESET);
+    const res=await fetch("https://api.cloudinary.com/v1_1/"+CLOUD_NAME+"/image/upload",{method:"POST",body:fd});return await res.json()};
+  let data=await _send(optimizedFile);
+  if(!proof&&!data.secure_url&&data.error&&/too large|file size|maximum/i.test(data.error.message||"")){
+    document.getElementById(statusId).textContent="Tömörítés (teljes méret marad): "+(i+1)+"/"+total+" kép...";
+    data=await _send(await compressImage(file,9.5,100000));
+  }
+  if(data.secure_url&&!proof&&data.width)window._lastUpDims=data.width+"×"+data.height+" px";
   if(data.secure_url){document.getElementById(progressId).style.width=Math.round(((i+1)/total)*100)+"%";return data.secure_url}
   throw new Error(data.error?data.error.message:"Feltöltési hiba");
 }
@@ -3118,7 +3125,7 @@ async function _processDetailFiles(files){
       const url=await uploadPhoto(newFiles[i],i,newFiles.length,"progress-fill-detail","upload-status-detail",_detailPhotoTab!=="download");
       uploadedPhotosDetail.push({id:"p"+Date.now()+i,url,name:prefix+(existingCount+uploadedPhotosDetail.length+1),origName:newFiles[i].name});
     }
-    document.getElementById("upload-status-detail").textContent="✓ "+newFiles.length+" új kép feltöltve"+(_detailPhotoTab!=="download"?" (válogatáshoz kicsinyítve)":" (eredeti minőségben)")+"!"+(skipped>0?" ("+skipped+" már megvolt, kihagyva)":"");
+    document.getElementById("upload-status-detail").textContent="✓ "+newFiles.length+" új kép feltöltve"+(_detailPhotoTab!=="download"?" (válogatáshoz kicsinyítve)":" (eredeti minőségben"+(window._lastUpDims?", pl. "+window._lastUpDims:"")+")")+"!"+(skipped>0?" ("+skipped+" már megvolt, kihagyva)":"");
     renderPreviewsDetail();show("save-photos-btn");
   }catch(e){document.getElementById("upload-status-detail").textContent="⚠️ Hiba: "+(e.message||"Próbáld újra!")}
 }
