@@ -9242,6 +9242,8 @@ async function copyToDownloads(onlySelected){
   if(toAdd.length===0){alert("Ezek a képek már mind a Letöltések mappában vannak.");return}
   let confirmMsg=toAdd.length+" kép átmásolása a Letöltések mappába. A galéria ezzel automatikusan letölthetővé válik, a szülők vízjel nélkül tölthetik.";
   if(skipped>0)confirmMsg+="\n\n("+skipped+" kép már bent van, azokat kihagyom.)";
+  const _small=toAdd.filter((p,i)=>{const src=source.filter(x=>!existingNames.has(x.name))[i];return _photoTs(src)>=Date.parse("2026-11-09T00:00:00")}).length;
+  if(_small>0)confirmMsg+="\n\n⚠️ FIGYELEM: a válogatásra feltöltött képek kicsinyítettek (max. 2000 px), ezért "+_small+" kép csak kisebb méretben kerülne a Letöltésekbe. Ez jó telefonra, közösségi oldalra, kisebb papírképre, de vászonképhez, nagyobb nagyításhoz NEM elég éles.\n👉 Jobb: a kész képeket töltsd fel külön a „📥 Letöltési (kész) képek” fülön, eredeti méretben.";
   confirmMsg+="\n\nFolytatod?";
   if(!confirm(confirmMsg))return;
   const merged=[...existing,...toAdd];
